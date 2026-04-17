@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ title }}</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+<div class="page">
+
+  <header class="site-header">
+    <div class="site-title">Product Agent</div>
+    <div class="site-subtitle">Autonomous task selection · Tool execution · Output validation</div>
+  </header>
+
+  <!-- Input -->
+  <div class="section">
+    <div class="section-label">Product Title</div>
+    <div class="input-group">
+      <input
+        id="titleInput"
+        type="text"
+        placeholder="e.g. Sony WH-1000XM5 Wireless Headphones"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button class="primary" id="runBtn" onclick="runAgent()">Run Agent</button>
+    </div>
+    <div class="progress" id="progress"><div class="progress-fill"></div></div>
+    <div class="error-msg" id="errorMsg"></div>
+  </div>
+
+  <!-- Results -->
+  <div id="results">
+    <div class="section-label">Result</div>
+    <div class="result-block">
+
+      <div class="result-row">
+        <div class="result-key">Task</div>
+        <div class="result-val"><span class="task-label" id="rDecision">—</span></div>
+      </div>
+
+      <div class="result-row">
+        <div class="result-key">Handler</div>
+        <div class="result-val" id="rTool">—</div>
+      </div>
+
+      <div class="result-row">
+        <div class="result-key">Validation</div>
+        <div class="result-val" id="rValidation">—</div>
+      </div>
+
+      <div class="result-row">
+        <div class="result-key">Stop Reason</div>
+        <div class="result-val" id="rStop">—</div>
+      </div>
+
+      <!-- Output spans full width -->
+      <div class="result-row" style="grid-template-columns:1fr; border-bottom:none;">
+        <div class="result-key" style="border-right:none; border-top:1px solid var(--border); border-bottom:1px solid var(--border);">Output</div>
+        <pre class="code-block" id="rOutput"></pre>
+      </div>
+
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <span>FastAPI · Pydantic · Python 3.10+</span>
+    <span id="footerTs"></span>
+  </footer>
+
+</div><!-- /page -->
+
+<script>
+  const TOOL_LABELS = {
+    summarize:          "Summarize",
+    classify:           "Classify",
+    extract_attributes: "Extract Attributes",
+  };
+
+  function humanStop(raw) {
+    const m = raw.match(/validated_on_attempt_(\d+)/);
+    if (m) return `Validated on attempt ${m[1]}`;
+    if (raw === "max_attempts_reached") return "Max attempts reached";
+    if (raw === "fallback_category_model") return "Used fallback category model";
+    const legacy = raw.match(/validation_passed_on_iteration_(\d+)/);
+    if (legacy) return `Passed on iteration ${legacy[1]}`;
+    if (raw === "max_iterations_reached") return "Max iterations reached";
+    return raw;
+  }
+
+  function setLoading(on) {
+    document.getElementById("runBtn").disabled = on;
+    document.getElementById("progress").classList.toggle("active", on);
+    if (on) {
+      document.getElementById("errorMsg").classList.remove("show");
+      document.getElementById("results").style.display = "none";
+    }
+  }
+
+  function showError(msg) {
+    const el = document.getElementById("errorMsg");
+    el.textContent = msg;
+    el.classList.add("show");
+  }
+
+  async function runAgent() {
+    const title = document.getElementById("titleInput").value.trim();
+    if (!title) { showError("Please enter a product title."); return; }
+
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/run-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ product_title: title }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.detail || `HTTP ${res.status}`);
+      }
+
+      renderResult(data);
+
+    } catch (e) {
+      showError("Error: " + e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function renderResult(data) {
+    // Task
+    // Prefer current response keys, with compatibility fallback to legacy names.
+    const task = data.task ?? data.decision;
+    const handler = data.handler ?? data.tool_used;
+    const valid = data.is_valid ?? data.validation_passed;
+    const completionReason = data.completion_reason ?? data.stop_reason;
+
+    document.getElementById("rDecision").textContent =
+      TOOL_LABELS[task] ?? task;
+
+    // Handler
+    document.getElementById("rTool").textContent =
+      TOOL_LABELS[handler] ?? handler;
+
+    // Validation badge
+    const vEl = document.getElementById("rValidation");
+    if (valid) {
+      vEl.innerHTML = '<span class="badge pass">&#10003; Passed</span>';
+    } else {
+      vEl.innerHTML = '<span class="badge fail">&#10005; Failed</span>';
+    }
+
+    // Stop reason
+    document.getElementById("rStop").textContent = humanStop(completionReason);
+
+    // JSON output
+    document.getElementById("rOutput").textContent =
+      JSON.stringify(data.output, null, 2);
+
+    // Timestamp
+    document.getElementById("footerTs").textContent =
+      new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+    document.getElementById("results").style.display = "block";
+  }
+
+  document.getElementById("titleInput").addEventListener("keydown", e => {
+    if (e.key === "Enter") runAgent();
+  });
+</script>
+</body>
+</html>
